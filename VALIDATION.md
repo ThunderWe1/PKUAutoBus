@@ -1,6 +1,6 @@
 # Verification — 2026-12-26
 
-PKUAutoBus 1.0.0 (`app.pkuautobus`, version code 2) supports Android 8.0 / API 26 and targets API 36. Only early local builds signed with a different key require an uninstall.
+PKUAutoBus 1.1.0 (`app.pkuautobus`, version code 2) supports Android 8.0 / API 26 and targets API 36. Only early local builds signed with a different key require an uninstall.
 
 ## Home screen, registration and session handling
 

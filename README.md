@@ -5,7 +5,7 @@
 [![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white)](https://github.com/ThunderWe1/PKUAutoBus)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Android-7F52FF?logo=kotlin&logoColor=white)](https://github.com/ThunderWe1/PKUAutoBus)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.0.0-9B2335)](https://github.com/ThunderWe1/PKUAutoBus/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.1.0-9B2335)](https://github.com/ThunderWe1/PKUAutoBus/releases/latest)
 
 PKUAutoBus 是一个非官方的 Android 客户端，用于预约北京大学燕园 ↔ 新燕园直达班车。每个人在自己的手机上通过北大官方页面登录，App 只在本机保存会话和加密的预约数据；没有后端、共享账号、Google Play 服务或后台定位权限。
 
@@ -33,7 +33,7 @@ PKUAutoBus 是一个非官方的 Android 客户端，用于预约北京大学燕
 
 ## 下载
 
-前往 [Releases](https://github.com/ThunderWe1/PKUAutoBus/releases) 下载最新的 APK（当前为 `PKUAutoBus-1.0.0.apk`）。
+前往 [Releases](https://github.com/ThunderWe1/PKUAutoBus/releases/latest) 下载最新的 APK（当前为 `PKUAutoBus-1.1.0.apk`）。
 
 - 系统：Android 8.0+（API 26+），target API 36
 - 体积：约 2.2 MB
