@@ -28,6 +28,7 @@ class TicketStore(context: Context) {
     }
 
     @Synchronized fun save(state: SavedState) {
+        if (state.ticket == null && state.pending == null) return clear()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val bytes = cipher.iv + cipher.doFinal(encode(state).toString().toByteArray(Charsets.UTF_8))
@@ -48,16 +49,14 @@ class TicketStore(context: Context) {
     companion object {
         fun encode(state: SavedState): JSONObject = JSONObject().apply {
             state.ticket?.let { t -> put("ticket", JSONObject().put("id", t.id).put("detailId", t.detailId).put("route", t.route.id)
-                .put("at", t.at.toString()).put("address", t.address).put("canCancel", t.canCancel).apply {
-                    t.code?.let { put("code", it.payload); put("passenger", it.passenger) }
-                }) }
+                .put("at", t.at.toString()).put("address", t.address).put("canCancel", t.canCancel).put("code", t.code)) }
             state.pending?.let { p -> put("pending", JSONObject().put("kind", p.kind.name).put("route", p.key.route.id)
                 .put("at", p.key.at.toString()).put("detailId", p.detailId)) }
         }
         fun decode(data: JSONObject): SavedState {
             val ticket = data.optJSONObject("ticket")?.let { t -> Ticket(t.getLong("id"), t.getLong("detailId"),
                 requireNotNull(Route.fromId(t.getInt("route"))), Instant.parse(t.getString("at")), t.getString("address"), t.getBoolean("canCancel"),
-                t.optString("code").takeIf { it.isNotEmpty() }?.let { BoardingCode(it, t.optString("passenger")) }) }
+                (t.opt("code") as? String)?.takeIf { it.isNotBlank() }) }
             val pending = data.optJSONObject("pending")?.let { p -> PendingAction(ActionKind.valueOf(p.getString("kind")),
                 TripKey(requireNotNull(Route.fromId(p.getInt("route"))), Instant.parse(p.getString("at"))), p.getLong("detailId")) }
             return SavedState(ticket, pending)

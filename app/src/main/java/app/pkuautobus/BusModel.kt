@@ -26,17 +26,21 @@ class BusModel(val client: PortalClient, val clock: BusClock, private val store:
     private var backoff = 2_000L
     private var storageFailed = false
     private val usedIds = mutableSetOf<Long>()
+    private val checkedIn = mutableSetOf<TripKey>()
     var onChange: (() -> Unit)? = null
     var route: Route? = null; private set
     var manualRoute = false; private set
     var tickets: List<Ticket> = emptyList(); private set
     var selected: Ticket? = null; private set
-    var preview: Departure? = null; private set
+    var departures: List<Departure> = emptyList(); private set
+    val preview get() = departures.firstOrNull()
+    var registration: Registration? = null; private set
     var pending: PendingAction? = null; private set
     var busy = false; private set
     var loginRequired = false; private set
     var status = "正在连接北大预约系统…"; private set
     var stale = true; private set
+    val canSubmit get() = !busy && pending == null && !loginRequired && !storageFailed && !stale
 
     init {
         try {
@@ -45,6 +49,7 @@ class BusModel(val client: PortalClient, val clock: BusClock, private val store:
             tickets = listOfNotNull(selected)
             pending = saved.pending
             status = if (pending != null) "上次操作结果待核实，正在检查官网…" else if (selected != null) "正在核实乘车码状态…" else status
+            if (selected != saved.ticket) persist()
         } catch (_: Exception) {
             storageFailed = true
             status = "本地预约记录无法读取，请先在官网核实，再重新登录"
@@ -59,7 +64,7 @@ class BusModel(val client: PortalClient, val clock: BusClock, private val store:
             if (!busy && !loginRequired && !storageFailed) {
                 when {
                     now >= nextStatusCheck -> refresh()
-                    selected?.code != null && now >= nextCodeCheck -> checkCode()
+                    now >= nextCodeCheck -> checkCode()
                 }
             }
             main.postDelayed(this, 1_000)
@@ -70,105 +75,130 @@ class BusModel(val client: PortalClient, val clock: BusClock, private val store:
         foreground = true
         main.removeCallbacks(tick)
         nextStatusCheck = 0
+        if (loginRequired && !busy && !storageFailed) refresh() else changed()
         main.post(tick)
-        changed()
     }
     fun pause() { foreground = false; main.removeCallbacks(tick) }
 
     fun selectRoute(value: Route, manual: Boolean) {
-        if (selected?.unexpired(clock.now()) == true || pending != null || (!manual && manualRoute)) return
+        if (selected?.unexpired(clock.now()) == true || pending != null || (!manual && (manualRoute || route == value))) return
         route = value
         manualRoute = manual
-        preview = null
+        clearSchedule()
         nextStatusCheck = 0
-        changed()
-        refresh()
+        if (busy || storageFailed) changed() else refresh()
     }
     fun resetOrigin() {
-        route = null; preview = null; manualRoute = false
+        route = null; manualRoute = false
+        clearSchedule()
         nextStatusCheck = 0
         changed()
     }
 
     fun selectTicket(detailId: Long) {
-        if (busy || pending != null) return
+        if (busy || pending != null || selected?.detailId == detailId) return
         selected = tickets.firstOrNull { it.detailId == detailId && it.unexpired(clock.now()) } ?: return
         persist()
         nextCodeCheck = 0
         refresh()
     }
 
-    private data class RefreshResult(val tickets: List<Ticket>, val preview: Departure?, val resolved: ReservationRecord?, val pendingExpired: Boolean)
+    private fun clearSchedule() {
+        departures = emptyList()
+        registration = null
+    }
+
+    private data class RefreshResult(
+        val tickets: List<Ticket>, val schedule: Schedule, val registration: Registration?,
+        val notice: String?, val resolved: ReservationRecord?, val pendingExpired: Boolean
+    )
 
     fun refresh() {
         if (busy || storageFailed) return
         val saved = selected
         val action = pending
         val direction = route
+        val previous = registration
         work({
             client.verifyRoutes()
-            var active = loadActive().filter { it.detailId !in usedIds }
-            val resolved = action?.let { resolvedPending(it, client.reservations(it.key.at.atZone(CAMPUS_ZONE).toLocalDate(), false)) }
-            val pendingExpired = action != null && clock.now() >= action.key.at.plusSeconds(600)
-            val target = active.firstOrNull { it.detailId == saved?.detailId } ?: active.minByOrNull { it.at }
+            var active = loadActive()
+            val resolved = action?.let { resolvedPending(it, client.reservations(it.key.date, false)) }
+            val pendingExpired = action != null && clock.now() >= action.key.expiresAt
+            val target = active.preferred(saved)
             if (target != null) {
                 val code = saved?.takeIf { it.detailId == target.detailId }?.code ?: client.boardingCode(target)
                 active = active.map { if (it.detailId == target.detailId) it.copy(code = code) else it }
             }
-            val departure = if (active.isEmpty() && direction != null && (action == null || resolved != null || pendingExpired))
-                chooseDeparture(client.departures(direction, clock.today()), clock.now()) else null
-            RefreshResult(active, departure, resolved, pendingExpired)
+            val schedule = if (active.isEmpty() && direction != null && (action == null || resolved != null || pendingExpired))
+                client.schedule(direction, clock) else Schedule()
+            var warning: String? = null
+            val temporary = schedule.recent?.takeIf { it !in checkedIn }?.let { key ->
+                try {
+                    previous?.takeIf { it.key == key } ?: client.registrationCode(key, clock)?.let { Registration(key, it) }
+                } catch (error: LoginRequired) {
+                    throw error
+                } catch (_: Exception) {
+                    warning = "临时登记码加载失败，请刷新或打开官网"
+                    null
+                }
+            }
+            RefreshResult(active, schedule, temporary, warning, resolved, pendingExpired)
         }, { result ->
             loginRequired = false
             stale = false
-            tickets = result.tickets.filter { it.unexpired(clock.now()) }
-            selected = tickets.firstOrNull { it.detailId == saved?.detailId } ?: tickets.minByOrNull { it.at }
-            preview = result.preview?.takeIf { direction == route }
+            val now = clock.now()
+            tickets = result.tickets.filter { it.unexpired(now) }
+            selected = tickets.preferred(saved)
+            clearSchedule()
+            if (direction == route && selected == null) {
+                departures = result.schedule.upcoming.dropWhile { it.at <= now }
+                registration = result.registration?.takeIf { it.key.inRegistrationWindow(now) }
+            }
             if (result.resolved != null || result.pendingExpired) pending = null
             status = when {
                 pending != null -> "操作结果仍待核实，请勿重复提交；可打开官网查看"
                 result.resolved?.status == ReservationStatus.CANCELLED -> "预约已取消"
                 result.resolved?.status == ReservationStatus.USED -> "已签到，祝旅途顺利"
                 result.pendingExpired -> "该班次已结束；历史操作结果请到官网核实"
-                selected != null -> "出示此码乘车"
-                saved != null -> "此预约已不在待乘车列表，请到官网查看状态"
-                route == null -> "请选择出发校区"
-                direction != route -> "正在查询出发校区的班车…"
-                preview == null -> "今日暂无可预约班车"
-                else -> "已为你选好下一班"
+                selected == null && saved != null -> "此预约已不在待乘车列表，请到官网查看状态"
+                direction == route -> result.notice.orEmpty()
+                else -> ""
             }
             backoff = 2_000
             nextStatusCheck = if (direction != route) 0 else SystemClock.elapsedRealtime() + 30_000
             nextCodeCheck = SystemClock.elapsedRealtime() + 2_000
-            persist()
+            if (selected != saved || pending != action) persist()
         })
     }
+
+    private fun List<Ticket>.preferred(saved: Ticket?) =
+        firstOrNull { it.detailId == saved?.detailId } ?: minByOrNull { it.at }
 
     private fun loadActive(): List<Ticket> {
         val today = clock.today()
         val dates = mutableListOf(today)
         if (clock.now().atZone(CAMPUS_ZONE).toLocalTime() < java.time.LocalTime.of(0, 10)) dates += today.minusDays(1)
-        return dates.flatMap { client.reservations(it).map { r -> r.ticket } }.filter { it.unexpired(clock.now()) }.distinctBy { it.detailId }
+        val active = dates.flatMap { client.reservations(it) }.map { it.ticket }
+        val now = clock.now()
+        return active.filter { it.detailId !in usedIds && it.unexpired(now) }.distinctBy { it.detailId }
     }
 
     private sealed interface BookResult {
         data class Existing(val tickets: List<Ticket>) : BookResult
-        data class Changed(val departure: Departure?) : BookResult
+        data class Changed(val departures: List<Departure>) : BookResult
         data class Sent(val ticket: Ticket?) : BookResult
     }
 
-    fun book() {
-        val departure = preview ?: return
-        if (busy || pending != null || selected != null || loginRequired || storageFailed || stale) return
+    fun book(departure: Departure) {
+        if (!canSubmit || selected != null || departure !in departures || departure.at <= clock.now()) return
         var writeStarted = false
         var accepted = false
         val action = PendingAction(ActionKind.BOOK, departure.key)
         work({
             val existing = loadActive()
             if (existing.isNotEmpty()) return@work BookResult.Existing(existing)
-            val fresh = chooseDeparture(client.departures(departure.route, clock.today()), clock.now())
-            if (fresh == null || fresh.key != departure.key || fresh.periodId != departure.periodId || fresh.subId != departure.subId)
-                return@work BookResult.Changed(fresh)
+            val available = client.schedule(departure.route, clock).upcoming
+            val fresh = available.singleOrNull { it == departure } ?: return@work BookResult.Changed(available)
             store.save(SavedState(null, action))
             writeStarted = true
             client.book(fresh)
@@ -178,33 +208,32 @@ class BusModel(val client: PortalClient, val clock: BusClock, private val store:
         }, { result ->
             when (result) {
                 is BookResult.Existing -> {
-                    tickets = result.tickets; selected = tickets.minByOrNull { it.at }; preview = null
+                    tickets = result.tickets; selected = tickets.minByOrNull { it.at }; clearSchedule()
                     status = "已有待乘车预约，正在加载乘车码…"
                 }
-                is BookResult.Changed -> { preview = result.departure; status = if (preview == null) "今日暂无可预约班车" else "班次已变化，请确认后重新点击预约" }
+                is BookResult.Changed -> {
+                    if (route == departure.route) departures = result.departures
+                    status = "所选班次已变化，请重新选择"
+                }
                 is BookResult.Sent -> {
                     pending = if (result.ticket == null) action else null
                     selected = result.ticket
                     tickets = listOfNotNull(selected)
-                    preview = null
+                    clearSchedule()
                     status = if (selected == null) "预约结果待核实，请勿重复预约" else "预约成功，正在加载乘车码…"
                 }
             }
-            persist()
-            nextStatusCheck = if (result is BookResult.Changed) SystemClock.elapsedRealtime() + 30_000 else 0
-        }, { error ->
-            pending = if (writeStarted && (accepted || error !is PortalException)) action else null
-            // A successful write followed by failed readback is also uncertain, even for a login/schema error.
-            if (writeStarted && error is UnsupportedPortal) pending = action
-            persist()
-            failed(error)
-            if (pending != null) status = "预约结果待核实，请勿重复预约；点击刷新或打开官网"
-        })
+            if (result is BookResult.Changed) nextStatusCheck = SystemClock.elapsedRealtime() + 30_000
+            else {
+                if (pending == null) persist()
+                nextStatusCheck = 0
+            }
+        }, { writeFailed(action, it, writeStarted, accepted) })
     }
 
     fun cancelConfirmed(detailId: Long) {
         val ticket = selected?.takeIf { it.detailId == detailId } ?: return
-        if (busy || pending != null || !ticket.canCancel || loginRequired || storageFailed || stale) return
+        if (!canSubmit || !ticket.canCancel) return
         var writeStarted = false
         var accepted = false
         val action = PendingAction(ActionKind.CANCEL, ticket.key, ticket.detailId)
@@ -215,79 +244,85 @@ class BusModel(val client: PortalClient, val clock: BusClock, private val store:
             writeStarted = true
             client.cancel(fresh)
             accepted = true
-            client.reservations(ticket.at.atZone(CAMPUS_ZONE).toLocalDate(), false)
+            client.reservations(action.key.date, false)
         }, { records ->
-            val cancelled = resolvedPending(action, records) != null
-            if (cancelled) {
-                tickets = tickets.filterNot { it.detailId == ticket.detailId }
-                selected = tickets.minByOrNull { it.at }
-                pending = null
+            if (resolvedPending(action, records) != null) {
+                removeTicket(ticket)
                 status = "预约已取消"
+                persist()
             } else {
                 pending = action; stale = true
                 status = "取消请求已提交，正在核实结果…"
             }
-            persist()
             nextStatusCheck = 0
-        }, { error ->
-            pending = if (writeStarted && (accepted || error !is PortalException || error is UnsupportedPortal)) action else null
-            persist(); failed(error)
-            if (pending != null) status = "取消结果待核实，乘车码状态未更新；请刷新或打开官网"
-        })
+        }, { writeFailed(action, it, writeStarted, accepted) })
+    }
+
+    private fun writeFailed(action: PendingAction, error: Exception, started: Boolean, accepted: Boolean) {
+        failed(error)
+        if (!started) return
+        // After acceptance even a login error can mean only the readback failed.
+        if (accepted || error !is PortalException || error is UnsupportedPortal) {
+            pending = action
+            clearSchedule()
+            status = if (action.kind == ActionKind.BOOK) "预约结果待核实，请勿重复预约；点击刷新或打开官网"
+                else "取消结果待核实，乘车码状态未更新；请刷新或打开官网"
+        } else persist()
+    }
+
+    private fun removeTicket(ticket: Ticket) {
+        tickets = tickets.filterNot { it.detailId == ticket.detailId }
+        selected = tickets.minByOrNull { it.at }
     }
 
     private fun checkCode() {
-        val ticket = selected ?: return
-        val code = ticket.code ?: return
+        val ticket = selected
+        val temporary = registration
+        val code = ticket?.code ?: temporary?.code ?: return
         work({ client.codeUsed(code) }, { used ->
-            if (selected?.detailId == ticket.detailId && used) {
-                usedIds += ticket.detailId
-                tickets = tickets.filterNot { it.detailId == ticket.detailId }
-                selected = tickets.minByOrNull { it.at }
+            if (used) {
+                if (ticket != null) {
+                    usedIds += ticket.detailId
+                    checkedIn += ticket.key
+                    removeTicket(ticket)
+                    persist()
+                } else if (temporary != null) {
+                    checkedIn += temporary.key
+                    registration = null
+                }
                 status = "已签到，祝旅途顺利"
-                persist()
                 nextStatusCheck = 0
             }
             nextCodeCheck = SystemClock.elapsedRealtime() + 2_000
-        }, { error ->
-            stale = true
-            backoff = (backoff * 2).coerceAtMost(30_000)
-            nextCodeCheck = SystemClock.elapsedRealtime() + backoff
-            if (error is LoginRequired) loginRequired = true
-            status = "状态未更新 · ${friendly(error)}"
         }, silent = true)
     }
 
     private fun expire() {
-        val ticket = selected ?: return
-        if (ticket.unexpired(clock.now())) return
-        tickets = tickets.filter { it.unexpired(clock.now()) }
-        selected = tickets.minByOrNull { it.at }
-        status = "乘车码已过期"
-        persist()
+        val now = clock.now()
+        val expiredRegistration = registration?.key?.inRegistrationWindow(now) == false
+        if (expiredRegistration || preview?.let { it.at <= now } == true) {
+            if (expiredRegistration) registration = null
+            departures = departures.dropWhile { it.at <= now }
+        } else if (selected?.unexpired(now) == false) {
+            tickets = tickets.filter { it.unexpired(now) }
+            selected = tickets.minByOrNull { it.at }
+            status = "乘车码已过期"
+            persist()
+        } else return
         nextStatusCheck = 0
         changed()
     }
 
     fun clearForLogin() {
         generation++
-        selected = null; tickets = emptyList(); preview = null
-        loginRequired = false; stale = true; usedIds.clear()
+        selected = null; tickets = emptyList(); clearSchedule()
+        loginRequired = false; stale = true; usedIds.clear(); checkedIn.clear()
         // Reauthentication must not erase an uncertain write and permit a duplicate submission.
-        try {
-            if (pending != null) store.save(SavedState(pending = pending)) else store.clear()
-            storageFailed = false
-        }
-        catch (_: Exception) { storageFailed = true }
         status = "请在北大官网完成登录"
+        storageFailed = false
+        persist()
         nextStatusCheck = 0
         changed()
-    }
-
-    fun afterPortal() {
-        loginRequired = false
-        nextStatusCheck = 0
-        refresh()
     }
 
     private fun persist() {
@@ -298,8 +333,9 @@ class BusModel(val client: PortalClient, val clock: BusClock, private val store:
 
     private fun failed(error: Exception) {
         stale = true
-        if (error is LoginRequired) loginRequired = true
-        status = if (selected != null) "状态未更新 · ${friendly(error)}" else friendly(error)
+        loginRequired = error is LoginRequired
+        if (loginRequired) clearSchedule()
+        status = if (selected != null || registration != null) "状态未更新 · ${friendly(error)}" else friendly(error)
         backoff = (backoff * 2).coerceAtMost(30_000)
         nextStatusCheck = SystemClock.elapsedRealtime() + backoff
         nextCodeCheck = nextStatusCheck

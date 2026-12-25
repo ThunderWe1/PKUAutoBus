@@ -30,7 +30,6 @@ if (-not (Test-Path -LiteralPath $propertiesPath)) {
         [IO.File]::WriteAllText($propertiesPath, $properties, [Text.UTF8Encoding]::new($false))
     } finally { Remove-Item Env:\PKUAUTOBUS_STORE_PASS -ErrorAction SilentlyContinue }
 }
-$env:PKUAUTOBUS_SIGNING_PROPERTIES = $propertiesPath
 & .\gradlew.bat testDebugUnitTest lintRelease assembleRelease "-PpkuAutoBusSigningProperties=$propertiesPath" --no-daemon --console=plain
 if ($LASTEXITCODE -ne 0) { throw 'Build or validation failed.' }
 

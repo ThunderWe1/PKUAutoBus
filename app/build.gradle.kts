@@ -30,7 +30,6 @@ android {
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
         release {
-            isMinifyEnabled = false
             if (signing.isNotEmpty()) signingConfig = signingConfigs.getByName("localRelease")
         }
     }
@@ -38,12 +37,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    testOptions { unitTests.isReturnDefaultValues = true }
     sourceSets.getByName("test").resources.directories.add("src/main/assets")
 }
 
 dependencies {
-    implementation("androidx.activity:activity-ktx:1.12.4")
+    implementation("androidx.activity:activity:1.12.4")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")

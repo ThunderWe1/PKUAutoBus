@@ -1,41 +1,104 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:padding="20dp">
-    <FrameLayout android:layout_width="match_parent" android:layout_height="48dp">
-        <ImageButton android:id="@+id/account" style="@style/UtilityButton" android:layout_gravity="end"
-            android:src="@drawable/ic_user_round" android:contentDescription="@string/account" android:tooltipText="@string/account" />
-    </FrameLayout>
-    <ProgressBar android:id="@+id/loading" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="2dp" android:indeterminate="true" android:visibility="invisible" />
-    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true" android:clipToPadding="false" android:paddingTop="12dp" android:paddingBottom="12dp">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center">
-            <LinearLayout android:id="@+id/ticket" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:padding="16dp" android:background="@drawable/ticket_background" android:visibility="gone">
-                <Button android:id="@+id/ticket_selector" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="48dp" android:text="@string/choose_ticket" android:textColor="#9B2335" android:visibility="gone" />
-                <TextView android:id="@+id/ticket_route" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="25sp" android:textStyle="bold" android:textColor="#24272E" android:gravity="center" />
-                <TextView android:id="@+id/ticket_time" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="18sp" android:textColor="#24272E" android:gravity="center" android:layout_marginTop="8dp" />
-                <TextView android:id="@+id/ticket_address" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="#62666E" android:gravity="center" android:layout_marginTop="6dp" />
-                <FrameLayout android:id="@+id/qr_frame" android:layout_width="256dp" android:layout_height="256dp" android:layout_marginTop="16dp" android:background="#FFFFFF">
-                    <ImageView android:id="@+id/qr" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:contentDescription="@string/boarding_qr" />
-                    <TextView android:id="@+id/qr_placeholder" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:text="@string/loading_qr" android:textColor="#62666E" android:textSize="16sp" />
-                </FrameLayout>
-                <Button android:id="@+id/cancel_reservation" android:layout_width="match_parent" android:layout_height="52dp" android:minHeight="52dp" android:layout_marginTop="20dp" android:background="@drawable/secondary_button" android:text="@string/cancel_reservation" android:textColor="@color/secondary_button_text" android:textSize="16sp" android:textStyle="bold" />
-            </LinearLayout>
-            <LinearLayout android:id="@+id/booking" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center" android:padding="24dp" android:background="@drawable/ticket_background">
-                <TextView android:id="@+id/departure_time" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/no_time" android:textSize="64sp" android:fontFamily="sans-serif-light" android:textColor="#24272E" android:gravity="center" android:layout_marginTop="12dp" />
-                <TextView android:id="@+id/departure_detail" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="14sp" android:textColor="#62666E" android:gravity="center" />
-                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="24dp">
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/from" android:textSize="17sp" android:textColor="#62666E" />
-                    <Button android:id="@+id/origin" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content" android:layout_height="48dp" android:minWidth="64dp" android:paddingHorizontal="12dp" android:text="@string/choose_campus" android:textSize="17sp" android:textColor="#9B2335" android:tooltipText="@string/switch_campus" />
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/depart" android:textSize="17sp" android:textColor="#62666E" />
+    android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="60dp"
+        android:paddingHorizontal="16dp" android:gravity="center_vertical">
+        <ImageView android:layout_width="28dp" android:layout_height="28dp" android:layout_marginStart="6dp"
+            android:src="@drawable/ic_shuttle" android:importantForAccessibility="no" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="10dp" android:text="@string/app_title" android:textColor="#302328" android:textSize="22sp" android:textStyle="bold" />
+        <ImageButton android:id="@+id/refresh" style="@style/UtilityButton" android:src="@drawable/ic_refresh_cw"
+            android:contentDescription="@string/refresh" android:tooltipText="@string/refresh" />
+        <ImageButton android:id="@+id/account" style="@style/UtilityButton" android:src="@drawable/ic_user_round"
+            android:contentDescription="@string/account" android:tooltipText="@string/account" />
+    </LinearLayout>
+    <ProgressBar android:id="@+id/loading" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent"
+        android:layout_height="2dp" android:indeterminate="true" android:visibility="invisible" />
+    <ScrollView android:id="@+id/scroll" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:fillViewport="true" android:scrollbars="none">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:clipToPadding="false" android:clipChildren="false" android:paddingHorizontal="20dp" android:paddingVertical="14dp" android:gravity="center_horizontal">
+            <LinearLayout android:id="@+id/card" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" android:gravity="center_horizontal" android:background="@drawable/ticket_background"
+                android:elevation="4dp" android:clipToPadding="false" android:paddingBottom="20dp">
+                <LinearLayout android:id="@+id/scene" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:minHeight="196dp" android:background="@drawable/weiming_lake" android:orientation="vertical"
+                    android:paddingStart="22dp" android:paddingTop="18dp" android:paddingEnd="16dp">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+                        <TextView android:id="@+id/departure_detail" android:layout_width="0dp" android:layout_height="wrap_content"
+                            android:layout_weight="1" android:drawableStart="@drawable/ic_calendar" android:drawablePadding="7dp"
+                            android:textSize="15sp" android:textColor="#FFFAED" android:gravity="center_vertical" />
+                        <TextView android:id="@+id/kind" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:paddingHorizontal="12dp" android:paddingVertical="5dp" android:background="@drawable/ticket_label"
+                            android:textSize="13sp" android:textStyle="bold" android:textColor="#FFE6BC" />
+                    </LinearLayout>
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp">
+                        <TextView android:id="@+id/departure_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:textSize="55sp"
+                            android:fontFeatureSettings="tnum" android:textColor="#FFFFFF" />
+                        <TextView android:id="@+id/depart" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="@string/depart" android:layout_marginStart="8dp" android:textSize="15sp" android:textColor="#FFFAED" />
+                    </LinearLayout>
                 </LinearLayout>
-                <Button android:id="@+id/reserve" android:layout_width="match_parent" android:layout_height="56dp" android:text="@string/reserve" android:textSize="17sp" android:textStyle="bold" android:textColor="#FFFFFF" android:background="@drawable/primary_button" android:layout_marginTop="24dp" android:layout_marginBottom="8dp" />
+                <LinearLayout android:id="@+id/booking" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="16dp" android:layout_marginTop="16dp" android:gravity="center_vertical">
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                        android:orientation="vertical" android:gravity="center">
+                        <TextView style="@style/CampusLabel" android:text="@string/from" />
+                        <Button android:id="@+id/origin" style="?android:attr/borderlessButtonStyle" android:layout_width="match_parent"
+                            android:layout_height="wrap_content" android:minHeight="48dp" android:minWidth="0dp" android:paddingHorizontal="0dp"
+                            android:textSize="22sp" android:textStyle="bold" android:textColor="#96223B" android:tooltipText="@string/switch_campus" />
+                    </LinearLayout>
+                    <ImageButton android:id="@+id/switch_campus" style="@style/UtilityButton" android:background="@drawable/soft_button"
+                        android:foreground="?android:attr/selectableItemBackground" android:src="@drawable/ic_swap" android:tint="#96223B"
+                        android:contentDescription="@string/switch_campus" android:tooltipText="@string/switch_campus" />
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                        android:orientation="vertical" android:gravity="center">
+                        <TextView style="@style/CampusLabel" android:text="@string/to" />
+                        <TextView android:id="@+id/destination" android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:minHeight="48dp" android:gravity="center" android:textSize="22sp" android:textStyle="bold" android:textColor="#302328" />
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/ticket" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="vertical" android:gravity="center" android:keepScreenOn="true" android:visibility="gone">
+                    <Button android:id="@+id/ticket_selector" style="?android:attr/borderlessButtonStyle" android:layout_width="wrap_content"
+                        android:layout_height="48dp" android:text="@string/choose_ticket" android:textColor="#9B2335" android:visibility="gone" />
+                    <TextView android:id="@+id/ticket_route" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:textSize="24sp" android:textStyle="bold" android:textColor="#302328" android:gravity="center" android:layout_marginTop="18dp" />
+                    <TextView android:id="@+id/ticket_address" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:textSize="14sp" android:textColor="#716568" android:gravity="center" android:paddingHorizontal="16dp" android:layout_marginTop="5dp" />
+                    <TextView android:id="@+id/registration_hint" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp" android:textColor="#96223B" android:text="@string/temporary_hint" android:textStyle="bold" android:visibility="gone" />
+                    <FrameLayout android:id="@+id/qr_frame" android:layout_width="256dp" android:layout_height="256dp" android:layout_marginTop="6dp" android:background="#FFFFFF">
+                        <ImageView android:id="@+id/qr" android:layout_width="match_parent" android:layout_height="match_parent"
+                            android:scaleType="fitCenter" android:contentDescription="@string/boarding_qr" />
+                        <TextView android:id="@+id/qr_placeholder" android:layout_width="match_parent" android:layout_height="match_parent"
+                            android:gravity="center" android:text="@string/loading_qr" android:textColor="#62666E" android:textSize="16sp" />
+                    </FrameLayout>
+                </LinearLayout>
+                <View android:id="@+id/divider" android:layout_width="match_parent" android:layout_height="18dp" android:background="@drawable/perforation" android:layerType="software" />
+                <Button android:id="@+id/cancel_reservation" style="@style/TicketAction" android:background="@drawable/secondary_button"
+                    android:text="@string/cancel_reservation" android:textColor="@color/secondary_button_text" android:visibility="gone" />
+                <Button android:id="@+id/reserve" style="@style/TicketAction" android:text="@string/reserve" android:textColor="#FFFFFF" android:background="@drawable/primary_button" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/later_heading" android:layout_width="match_parent" android:layout_height="54dp"
+                android:layout_marginTop="10dp" android:gravity="center_vertical" android:paddingHorizontal="4dp"
+                android:background="?android:attr/selectableItemBackground" android:visibility="gone">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="@string/later" android:textStyle="bold" android:textSize="18sp" android:textColor="#302328" />
+                <TextView android:id="@+id/later_count" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:drawableEnd="@drawable/ic_down" android:gravity="center_vertical" android:textSize="14sp" android:textColor="#73696C" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/later_trips" android:layout_width="match_parent" android:layout_height="wrap_content" android:clipChildren="false" android:orientation="vertical" />
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:gravity="center">
+                <ImageButton android:id="@+id/official_portal" style="@style/UtilityButton" android:src="@drawable/ic_external_link"
+                    android:contentDescription="@string/official_portal" android:tooltipText="@string/official_portal" />
+                <ImageButton android:id="@+id/about" style="@style/UtilityButton" android:layout_marginStart="16dp" android:src="@drawable/ic_info"
+                    android:contentDescription="@string/about" android:tooltipText="@string/about" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
-    <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textSize="13sp" android:textColor="#9B2335" android:paddingVertical="8dp" android:accessibilityLiveRegion="polite" android:visibility="gone" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="56dp" android:orientation="horizontal" android:gravity="center">
-        <ImageButton android:id="@+id/refresh" style="@style/UtilityButton" android:src="@drawable/ic_refresh_cw" android:contentDescription="@string/refresh" android:tooltipText="@string/refresh" />
-        <ImageButton android:id="@+id/official_portal" style="@style/UtilityButton" android:layout_marginHorizontal="24dp" android:src="@drawable/ic_external_link" android:contentDescription="@string/official_portal" android:tooltipText="@string/official_portal" />
-        <ImageButton android:id="@+id/about" style="@style/UtilityButton" android:padding="14dp" android:src="@drawable/ic_info" android:contentDescription="@string/about" android:tooltipText="@string/about" />
-    </LinearLayout>
+    <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center"
+        android:textSize="14sp" android:textColor="#9B2335" android:padding="12dp" android:accessibilityLiveRegion="polite" android:visibility="gone" />
 </LinearLayout>

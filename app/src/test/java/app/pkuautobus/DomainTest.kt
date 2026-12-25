@@ -6,16 +6,13 @@ import java.time.Duration
 
 class DomainTest {
     private val now = parsePortalTime("2026-10-15 10:00:00")
-    private fun departure(seconds: Long, remaining: Int = 2) = Departure(Route.OUTBOUND, now.plusSeconds(seconds), 40, 0, remaining)
 
-    @Test fun nextBusHasNoExtraBufferButMustBeFutureAndAvailable() {
-        val next = departure(1)
-        assertEquals(next, chooseDeparture(listOf(departure(-1), departure(0), departure(20), next, departure(2, 0)), now))
-    }
-    @Test fun nextDayNeverSelected() {
-        assertNull(chooseDeparture(listOf(departure(86_400)), now))
-        val midnight = parsePortalTime("2026-10-16 00:00")
-        assertNull(chooseDeparture(listOf(Departure(Route.INBOUND, midnight, 1, 0, 10)), midnight.minusSeconds(1)))
+    @Test fun temporaryCodeOnlyBetweenDepartureAndTenMinuteCutoff() {
+        val key = TripKey(Route.OUTBOUND, now)
+        assertFalse(key.inRegistrationWindow(now.minusNanos(1)))
+        assertTrue(key.inRegistrationWindow(now))
+        assertTrue(key.inRegistrationWindow(now.plusSeconds(599)))
+        assertFalse(key.inRegistrationWindow(now.plusSeconds(600)))
     }
     @Test fun qrRemainsValidAfterDepartureButExpiresAtTenMinutes() {
         val ticket = Ticket(1, 2, Route.OUTBOUND, now, "站点", true)
@@ -67,9 +64,13 @@ class DomainTest {
         assertNotNull(resolvedPending(cancel, listOf(ReservationRecord(ticket, ReservationStatus.CANCELLED))))
     }
     @Test fun encryptedStorePayloadRoundTripPreservesPendingAndQr() {
-        val ticket = Ticket(1, 2, Route.OUTBOUND, now, "测试站点", true, BoardingCode("exact payload\n", "测试乘客"))
+        val ticket = Ticket(1, 2, Route.OUTBOUND, now, "测试站点", true, "exact payload\n")
         val saved = SavedState(ticket, PendingAction(ActionKind.CANCEL, ticket.key, ticket.detailId))
-        assertEquals(saved, TicketStore.decode(TicketStore.encode(saved)))
+        val legacy = TicketStore.encode(saved)
+        legacy.getJSONObject("ticket").put("passenger", "测试乘客")
+        val restored = TicketStore.decode(legacy)
+        assertEquals(saved, restored)
+        assertFalse(TicketStore.encode(restored).getJSONObject("ticket").has("passenger"))
         assertEquals(SavedState(), TicketStore.decode(TicketStore.encode(SavedState())))
     }
 }

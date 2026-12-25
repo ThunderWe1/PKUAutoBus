@@ -10,7 +10,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.activity.OnBackPressedCallback
+import androidx.activity.addCallback
+import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -32,7 +33,7 @@ class PortalActivity : ComponentActivity() {
         loginMode = intent.getBooleanExtra("login", false)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val toolbar = LinearLayout(this)
-        toolbar.addView(Button(this).apply { text = "返回应用"; setOnClickListener { setResult(RESULT_OK); finish() } })
+        toolbar.addView(Button(this).apply { text = "返回应用"; setOnClickListener { finish() } })
         label = TextView(this).apply { text = "北大官方预约系统"; gravity = android.view.Gravity.CENTER_VERTICAL }
         toolbar.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         root.addView(toolbar)
@@ -64,7 +65,7 @@ class PortalActivity : ComponentActivity() {
                 return true
             }
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                val uri = Uri.parse(url)
+                val uri = url.toUri()
                 if (!trusted(uri)) { view.stopLoading(); label.text = "已阻止非北大页面"; return }
                 label.text = uri.host
                 if (uri.host == "iaaa.pku.edu.cn" && !sawLogin) {
@@ -74,14 +75,14 @@ class PortalActivity : ComponentActivity() {
             }
             override fun onPageFinished(view: WebView, url: String) {
                 CookieManager.getInstance().flush()
-                val uri = Uri.parse(url)
+                val uri = url.toUri()
                 if (loginMode && uri.host == "wproc.pku.edu.cn" && uri.path?.startsWith("/v2/") == true && !verifying) {
                     verifying = true
                     worker.execute {
                         val success = runCatching { model.client.verifyRoutes() }.isSuccess
                         runOnUiThread {
                             verifying = false
-                            if (success && !isFinishing && !isDestroyed) { setResult(RESULT_OK); finish() }
+                            if (success && !isFinishing && !isDestroyed) finish()
                         }
                     }
                 }
@@ -93,11 +94,9 @@ class PortalActivity : ComponentActivity() {
                 if (request.isForMainFrame) label.text = "页面加载失败，请返回应用后重试"
             }
         }
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (web.canGoBack()) web.goBack() else { setResult(RESULT_OK); finish() }
-            }
-        })
+        onBackPressedDispatcher.addCallback(this) {
+            if (web.canGoBack()) web.goBack() else finish()
+        }
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(if (loginMode) PORTAL_HALL else PORTAL_TICKETS)
     }
     override fun onSaveInstanceState(outState: Bundle) { web.saveState(outState); super.onSaveInstanceState(outState) }

@@ -17,18 +17,23 @@ enum class Route(val id: Int, val portalName: String, val origin: String, val de
     companion object { fun fromId(id: Int) = entries.find { it.id == id } }
 }
 
-data class Departure(val route: Route, val at: Instant, val periodId: Int, val subId: Int, val remaining: Int) {
-    val key get() = TripKey(route, at)
+data class Departure(val route: Route, val at: Instant, val periodId: Int, val subId: Int) {
+    val key = TripKey(route, at)
 }
-data class TripKey(val route: Route, val at: Instant)
-data class BoardingCode(val payload: String, val passenger: String)
+data class TripKey(val route: Route, val at: Instant) {
+    val date get() = at.atZone(CAMPUS_ZONE).toLocalDate()
+    val expiresAt: Instant get() = at.plusSeconds(600)
+    fun inRegistrationWindow(now: Instant) = now >= at && now < expiresAt &&
+        date == now.atZone(CAMPUS_ZONE).toLocalDate()
+}
+data class Schedule(val upcoming: List<Departure> = emptyList(), val recent: TripKey? = null)
+data class Registration(val key: TripKey, val code: String)
 data class Ticket(
     val id: Long, val detailId: Long, val route: Route, val at: Instant,
-    val address: String, val canCancel: Boolean, val code: BoardingCode? = null
+    val address: String, val canCancel: Boolean, val code: String? = null
 ) {
-    val key get() = TripKey(route, at)
-    val expiresAt: Instant get() = at.plusSeconds(600)
-    fun unexpired(now: Instant) = now < expiresAt
+    val key = TripKey(route, at)
+    fun unexpired(now: Instant) = now < key.expiresAt
     val label get() = "${route.title} · ${TRIP_FORMAT.format(at.atZone(CAMPUS_ZONE))}"
 }
 
@@ -37,12 +42,8 @@ data class PendingAction(val kind: ActionKind, val key: TripKey, val detailId: L
 enum class ReservationStatus { ACTIVE, CANCELLED, USED, EXPIRED, UNKNOWN }
 data class ReservationRecord(val ticket: Ticket, val status: ReservationStatus)
 
-fun chooseDeparture(departures: List<Departure>, now: Instant): Departure? = departures
-    .filter { it.remaining > 0 && it.at > now && it.at.atZone(CAMPUS_ZONE).toLocalDate() == now.atZone(CAMPUS_ZONE).toLocalDate() }
-    .minByOrNull { it.at }
-
 fun resolvedPending(pending: PendingAction, records: List<ReservationRecord>): ReservationRecord? = records.firstOrNull {
-    if (pending.kind == ActionKind.BOOK) it.ticket.key == pending.key && it.status in setOf(ReservationStatus.ACTIVE, ReservationStatus.USED)
+    if (pending.kind == ActionKind.BOOK) it.ticket.key == pending.key && (it.status == ReservationStatus.ACTIVE || it.status == ReservationStatus.USED)
     else it.ticket.detailId == pending.detailId && it.status == ReservationStatus.CANCELLED
 }
 
@@ -76,7 +77,7 @@ object DistrictDetector {
         if (!point.latitude.isFinite() || !point.longitude.isFinite() || point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0 ||
             !accuracy.isFinite() || accuracy !in 0.0..5_000.0 || age.isNegative || age > Duration.ofMinutes(5)) return null
         // Approximate location is sufficient; the campus toggle lets riders correct a district-border estimate.
-        return districts.filter { inside(point, it.boundary) }.singleOrNull()?.route
+        return districts.singleOrNull { inside(point, it.boundary) }?.route
     }
 
     private fun inside(point: GeoPoint, polygon: List<GeoPoint>): Boolean {

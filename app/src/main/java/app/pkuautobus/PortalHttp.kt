@@ -7,12 +7,19 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
+import java.time.Instant
 
 const val PORTAL_ORIGIN = "https://wproc.pku.edu.cn"
 const val PORTAL_HALL = "$PORTAL_ORIGIN/v2/reserve/hallView?id=1"
 const val PORTAL_TICKETS = "$PORTAL_ORIGIN/v2/matter/reserveTime"
+
+internal fun requiresLogin(status: Int, location: String?): Boolean {
+    if (status == 401) return true
+    if (status !in 300..399 || location.isNullOrBlank()) return false
+    val target = runCatching { URI.create(PORTAL_ORIGIN).resolve(location) }.getOrNull() ?: return false
+    return target.scheme == "https" && target.port in setOf(-1, 443) &&
+        (target.host == "iaaa.pku.edu.cn" || (target.host == "wproc.pku.edu.cn" && target.path.startsWith("/site/login/")))
+}
 
 class PortalHttp(private val clock: BusClock) : PortalTransport {
     override fun request(path: String, parameters: Map<String, String>, post: Boolean): JSONObject {
@@ -29,7 +36,8 @@ class PortalHttp(private val clock: BusClock) : PortalTransport {
             connection.setRequestProperty("X-Requested-With", "XMLHttpRequest")
             connection.setRequestProperty("Referer", PORTAL_HALL)
             connection.setRequestProperty("Origin", PORTAL_ORIGIN)
-            CookieManager.getInstance().getCookie(url.toString())?.let { connection.setRequestProperty("Cookie", it) }
+            val cookies = CookieManager.getInstance()
+            cookies.getCookie(url.toString())?.let { connection.setRequestProperty("Cookie", it) }
             if (post) {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
@@ -38,15 +46,16 @@ class PortalHttp(private val clock: BusClock) : PortalTransport {
                 connection.outputStream.use { it.write(bytes) }
             }
             val status = connection.responseCode
-            connection.headerFields.filterKeys { it?.equals("Set-Cookie", true) == true }.values.flatten().forEach {
-                CookieManager.getInstance().setCookie(url.toString(), it)
+            val updates = connection.headerFields.filterKeys { it?.equals("Set-Cookie", true) == true }.values.flatten()
+            if (updates.isNotEmpty()) {
+                updates.forEach { cookies.setCookie(url.toString(), it) }
+                cookies.flush()
             }
-            connection.getHeaderField("Date")?.let { header ->
-                runCatching { ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant() }.getOrNull()?.let(clock::synchronize)
-            }
-            if (status in 300..399 || status == 401) throw LoginRequired()
+            val serverTime = connection.date
+            if (serverTime > 0) clock.synchronize(Instant.ofEpochMilli(serverTime))
+            if (requiresLogin(status, connection.getHeaderField("Location"))) throw LoginRequired()
             if (status != 200) throw IOException("官网暂时不可用（HTTP $status）")
-            val bytes = connection.inputStream.use { input ->
+            val body = connection.inputStream.use { input ->
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 while (true) {
@@ -55,9 +64,8 @@ class PortalHttp(private val clock: BusClock) : PortalTransport {
                     if (output.size() + count > 2_000_000) throw IOException("官网响应过大，请打开官网查看")
                     output.write(buffer, 0, count)
                 }
-                output.toByteArray()
+                output.toString("UTF-8")
             }
-            val body = bytes.toString(Charsets.UTF_8)
             if (!body.trimStart().startsWith('{')) throw UnsupportedPortal("官网返回了非预期页面，请重新登录或打开官网")
             return try { JSONObject(body) } catch (_: Exception) { throw UnsupportedPortal() }
         } finally { connection.disconnect() }

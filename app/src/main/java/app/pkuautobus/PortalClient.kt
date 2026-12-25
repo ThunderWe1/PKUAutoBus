@@ -2,6 +2,7 @@ package app.pkuautobus
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalDate
 
 open class PortalException(message: String) : Exception(message)
@@ -13,7 +14,7 @@ fun interface PortalTransport {
 }
 
 class PortalClient(private val transport: PortalTransport) {
-    private fun call(path: String, parameters: Map<String, String> = emptyMap(), post: Boolean = false): JSONObject {
+    private fun call(path: String, parameters: Map<String, String>, post: Boolean = false): JSONObject {
         val result = transport.request("/site/reservation/$path", parameters, post)
         val error = result.opt("e")?.toString()?.toIntOrNull() ?: throw UnsupportedPortal()
         if (error == 10042 || error == 100421) throw LoginRequired()
@@ -22,22 +23,29 @@ class PortalClient(private val transport: PortalTransport) {
     }
 
     fun verifyRoutes() {
-        val routes = call("list-name", mapOf("hall_id" to "1")).getJSONArray("d")
+        val data = call("list-name", mapOf("hall_id" to "1")).getJSONArray("d")
+        val routes = (0 until data.length()).map { data.getJSONObject(it) }
         Route.entries.forEach { expected ->
-            val found = (0 until routes.length()).map { routes.getJSONObject(it) }.singleOrNull { it.getInt("id") == expected.id }
+            val found = routes.singleOrNull { it.getInt("id") == expected.id }
             if (found?.optString("name") != expected.portalName) throw UnsupportedPortal("班车线路已变化，请在官网确认")
         }
     }
 
-    fun departures(route: Route, date: LocalDate): List<Departure> {
+    fun schedule(route: Route, clock: BusClock): Schedule {
         val rules = call("resource-info", mapOf("resource_id" to route.id.toString())).getJSONObject("d")
         if (rules.getInt("id") != route.id || rules.getString("name") != route.portalName) throw UnsupportedPortal()
-        if (!rules.flag("apply_status")) throw PortalException("当前账户没有这条线路的预约权限")
+        if (!rules.requiredFlag("apply_status")) throw PortalException("当前账户没有这条线路的预约权限")
         // shortcut: support the observed free individual bus flow; changed rules use the official portal.
         if (listOf("is_verify", "is_group", "is_notice", "show_reason").any { rules.requiredFlag(it) } ||
             rules.getInt("sub_type") != 0 || rules.getJSONObject("json_advanced_rule").getInt("mode") != 0) throw UnsupportedPortal()
-        val response = call("resource-info-margin", mapOf("resource_id" to route.id.toString(), "start_time" to date.toString(), "end_time" to date.toString()))
-        return parseDepartures(response.getJSONObject("d"), route, date)
+        val date = clock.today()
+        return parseSchedule(slots(route, date), route, date, clock.now())
+    }
+
+    private fun slots(route: Route, date: LocalDate, registration: Boolean = false): JSONArray {
+        val params = mutableMapOf("resource_id" to route.id.toString(), "start_time" to date.toString(), "end_time" to date.toString())
+        if (registration) params["info"] = "1"
+        return call("resource-info-margin", params).getJSONObject("d").getJSONArray(route.id.toString())
     }
 
     fun reservations(date: LocalDate, activeOnly: Boolean = true): List<ReservationRecord> {
@@ -59,20 +67,42 @@ class PortalClient(private val transport: PortalTransport) {
     }
 
     fun book(departure: Departure) {
-        val data = JSONArray().put(JSONObject().put("date", departure.at.atZone(CAMPUS_ZONE).toLocalDate().toString())
+        val data = JSONArray().put(JSONObject().put("date", departure.key.date.toString())
             .put("period", departure.periodId).put("sub_resource_id", departure.subId))
         call("launch", mapOf("resource_id" to departure.route.id.toString(), "data" to data.toString(),
             "code" to "", "remarks" to "", "deduct_num" to "", "position_data" to ""), true)
     }
 
-    fun boardingCode(ticket: Ticket): BoardingCode {
-        val data = call("get-sign-qrcode", mapOf("id" to ticket.id.toString(), "type" to "0", "hall_appointment_data_id" to ticket.detailId.toString())).getJSONObject("d")
-        val payload = data.getString("code")
-        if (payload.isBlank() || payload.length > 16_384) throw UnsupportedPortal("官网返回的乘车码无效，请打开官网核实")
-        return BoardingCode(payload, data.optString("name").lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(2).joinToString(" · "))
+    fun boardingCode(ticket: Ticket) = qrCode(mapOf("id" to ticket.id.toString(), "type" to "0",
+        "hall_appointment_data_id" to ticket.detailId.toString()))
+
+    fun registrationCode(key: TripKey, clock: BusClock): String? {
+        if (!key.inRegistrationWindow(clock.now())) return null
+        val date = key.date
+        if (reservations(date, false).any { it.ticket.key == key && it.status != ReservationStatus.CANCELLED }) return null
+        // The portal's temporary registration selector sends the original yaxis text, without an appointment ID.
+        val slots = slots(key.route, date, registration = true)
+        for (index in 0 until slots.length()) {
+            val slot = slots.getJSONObject(index)
+            val row = slot.getJSONObject("row")
+            if (row.getInt("total") <= 0 || row.getInt("margin") <= 0) continue
+            val text = slot.getString("yaxis")
+            if (slot.optString("date", date.toString()).trim() == date.toString() &&
+                parsePortalTime("$date ${text.trim()}") == key.at && key.inRegistrationWindow(clock.now())) {
+                return qrCode(mapOf("type" to "1", "resource_id" to key.route.id.toString(), "text" to text))
+            }
+        }
+        return null
     }
 
-    fun codeUsed(code: BoardingCode): Boolean = call("code-is-used", mapOf("code" to code.payload)).getJSONObject("d").requiredFlag("is_used")
+    private fun qrCode(params: Map<String, String>): String {
+        val data = call("get-sign-qrcode", params).getJSONObject("d")
+        val payload = data.opt("code") as? String ?: throw UnsupportedPortal()
+        if (payload.isBlank() || payload.length > 16_384) throw UnsupportedPortal("官网返回的乘车码无效，请打开官网核实")
+        return payload
+    }
+
+    fun codeUsed(code: String): Boolean = call("code-is-used", mapOf("code" to code)).getJSONObject("d").requiredFlag("is_used")
 
     fun cancel(ticket: Ticket) {
         if (!ticket.canCancel) throw PortalException("官网当前不允许取消此预约")
@@ -80,19 +110,29 @@ class PortalClient(private val transport: PortalTransport) {
     }
 
     companion object {
-        fun parseDepartures(data: JSONObject, route: Route, date: LocalDate): List<Departure> {
-            val slots = data.getJSONArray(route.id.toString())
-            return (0 until slots.length()).mapNotNull { index ->
+        fun parseSchedule(slots: JSONArray, route: Route, date: LocalDate, now: Instant): Schedule {
+            if (date != now.atZone(CAMPUS_ZONE).toLocalDate()) return Schedule()
+            var recent: TripKey? = null
+            val departures = (0 until slots.length()).mapNotNull { index ->
                 val slot = slots.getJSONObject(index)
                 val row = slot.getJSONObject("row")
                 val slotDate = slot.getString("date").trim()
                 if (slotDate != date.toString()) throw UnsupportedPortal("官网返回了不同日期的班次")
-                if (row.getInt("status") != 1 || row.getDouble("price") != 0.0 || row.getInt("total") <= 0 || row.getInt("margin") <= 0) return@mapNotNull null
+                val status = row.getInt("status")
+                if (status !in 0..1 || row.getInt("total") <= 0) return@mapNotNull null
+                val at = parsePortalTime("$slotDate ${slot.getString("yaxis").trim()}")
+                if (at <= now) {
+                    val key = TripKey(route, at)
+                    if (key.inRegistrationWindow(now) && (recent == null || at > recent.at)) recent = key
+                    return@mapNotNull null
+                }
+                if (status != 1 || row.getDouble("price") != 0.0 || row.getInt("margin") <= 0) return@mapNotNull null
                 val period = slot.getInt("time_id")
                 val sub = slot.getInt("sub_id")
                 if (period <= 0 || sub < 0) throw UnsupportedPortal()
-                Departure(route, parsePortalTime("$slotDate ${slot.getString("yaxis").trim()}"), period, sub, row.getInt("margin"))
+                Departure(route, at, period, sub)
             }
+            return Schedule(departures.sortedBy { it.at }, recent)
         }
 
         fun parseReservation(data: JSONObject, activeOnly: Boolean): ReservationRecord? {
@@ -114,8 +154,7 @@ class PortalClient(private val transport: PortalTransport) {
     }
 }
 
-internal fun JSONObject.flag(key: String): Boolean = opt(key) == true || opt(key)?.toString() == "1"
-internal fun JSONObject.requiredFlag(key: String): Boolean = when (opt(key)?.toString()) {
+private fun JSONObject.requiredFlag(key: String): Boolean = when (opt(key)?.toString()) {
     "true", "1" -> true
     "false", "0" -> false
     else -> throw UnsupportedPortal("官网状态无法识别，请在官网核实")
